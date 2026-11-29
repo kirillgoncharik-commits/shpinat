@@ -1,0 +1,165 @@
+.club-page {
+  padding-block: clamp(36px, 6vw, 76px) clamp(60px, 8vw, 110px);
+}
+
+.club-hero h1 {
+  font-size: clamp(42px, 6.5vw, 88px);
+}
+
+.club-hero .lead, .membership-page .apply-intro {
+  max-width: 760px;
+}
+
+.club-section {
+  padding-top: clamp(36px, 6vw, 64px);
+  margin-top: clamp(32px, 5vw, 60px);
+  border-top: 1px solid var(--line);
+}
+
+.club-section h2 {
+  margin-bottom: 24px;
+}
+
+.club-grid, .club-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.club-grid-two, .directory-controls {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.club-card, .club-steps li {
+  padding: clamp(20px, 3vw, 30px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  overflow-wrap: anywhere;
+}
+
+.club-card h3, .club-steps h3 {
+  margin-bottom: 10px;
+}
+
+.club-card p:last-child, .club-steps p {
+  margin-bottom: 0;
+}
+
+.club-steps {
+  margin: 0;
+  padding: 0;
+  list-style-position: inside;
+}
+
+.club-steps li::marker {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.club-steps h3 {
+  display: inline;
+}
+
+.club-steps p {
+  margin-top: 10px;
+}
+
+.club-meeting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(24px, 5vw, 70px);
+}
+
+.club-meeting table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.club-meeting th, .club-meeting td {
+  padding: 11px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+}
+
+.club-meeting thead {
+  background: var(--sage);
+}
+
+.club-meeting tbody th {
+  font-weight: 500;
+}
+
+.club-directory {
+  margin-top: 32px;
+}
+
+.club-directory [data-directory-empty] h2, .profile-card h2 {
+  font-size: clamp(22px, 3vw, 29px);
+}
+
+.directory-controls {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.profile-role {
+  font-weight: 700;
+}
+
+.profile-cohort {
+  color: var(--muted);
+}
+
+.profile-photo {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 50%;
+  margin-bottom: 16px;
+}
+
+.membership-page {
+  max-width: 900px;
+}
+
+.membership-page .application-panel {
+  margin-top: 26px;
+}
+
+.membership-fields h2 {
+  margin: 14px 0 0;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: clamp(22px, 3vw, 28px);
+}
+
+.form-required, .membership-page .consent-check, .membership-page .form-field {
+  font-size: 15px;
+}
+
+.form-required {
+  color: var(--muted);
+}
+
+.membership-page .form-field small {
+  font-size: 14px;
+}
+
+@media (max-width: 750px) {
+  .club-grid, .club-steps, .club-meeting {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .directory-controls {
+    grid-template-columns: 1fr;
+  }
+  .club-meeting th, .club-meeting td {
+    padding-inline: 8px;
+  }
+}
