@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "check": "python3 scripts/validate_site.py && node --check public/funnel.js && node --check public/analytics.js && node --check worker/handler.js"
+    "check": "python3 scripts/validate_site.py && node --check public/funnel.js && node --check public/analytics.js && node --check public/residents/directory.js && node --check worker/handler.js && node --check worker/membership.js && node --check worker/sheets.js"
   }
 }

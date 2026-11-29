@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { handle, validate, notification, cleanURL } from '../worker/handler.js';
+import { handle, validate, cleanURL } from '../worker/handler.js';
+import { MEMBERSHIP_SCHEMA, MEMBERSHIP_CONSENT_VERSION, membershipHeaders } from '../worker/membership.js';
 function setup() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../migrations/0001_leads.sql', import.meta.url), 'utf8'));
   db.exec(readFileSync(new URL('../migrations/0002_delivery_attempt.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0003_membership_sheet.sql', import.meta.url), 'utf8'));
   const DB = { prepare(sql) { return { bind(...args) { const statement = db.prepare(sql); return { async first() { return statement.get(...args) || null; }, async run() { return statement.run(...args); } }; } }; } };
   return { db, env: { DB, TURNSTILE_SECRET_KEY: 'unit-test-secret', TURNSTILE_SITE_KEY: 'unit-test-key', CONTACT_EMAIL: 'call@shpinat.club', EMAIL_FROM: 'call@shpinat.club', MAILER: {} } };
 }
@@ -105,4 +108,131 @@ test('a crashed delivery attempt can be reclaimed after two minutes', async () =
   assert.equal((await handle(request(p), env, async () => sent++, verify())).status, 200);
   assert.equal(sent, 1);
   assert.equal(db.prepare('SELECT notification_status FROM leads').get().notification_status, 'sent');
+});
+
+function membershipPayload() {
+  return {
+    ...payload(),
+    form_schema: MEMBERSHIP_SCHEMA,
+    fields: {
+      name: 'Тест',
+      last_name: 'Анкетов',
+      birth_year: '1988',
+      education: 'Инженерное',
+      role: 'Руководитель проекта',
+      bio: '=1+1',
+      expectations: 'Обмен опытом',
+      contribution: 'Разбор операций',
+      contact: 'qa@example.org',
+      consent: true
+    }
+  };
+}
+
+const testAccount = {
+  client_email: 'test@fixture.iam.gserviceaccount.com',
+  private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
+};
+
+function mockSheets(env, { loseAppendReply = false } = {}) {
+  env.GOOGLE_SHEETS_SERVICE_ACCOUNT = JSON.stringify(testAccount);
+  env.MEMBERSHIP_SPREADSHEET_ID = 'test_sheet_1234567890123456';
+  const rows = [];
+  let requests = 0;
+  async function fetcher(input, init) {
+    const url = new URL(input);
+    if (url.hostname === 'challenges.cloudflare.com') return verify()();
+    requests++;
+    if (url.hostname === 'oauth2.googleapis.com') {
+      assert.equal(init.method, 'POST');
+      assert.match(init.body.get('assertion'), /^[\w-]+\.[\w-]+\.[\w-]+$/);
+      return Response.json({ access_token: 'test-google-token' });
+    }
+    assert.equal(url.hostname, 'sheets.googleapis.com');
+    assert.equal(init.headers.Authorization, 'Bearer test-google-token');
+    const path = decodeURIComponent(url.pathname);
+    if (path.endsWith("'Заявки'!A2:A")) return Response.json({ values: rows.map(row => row.slice(0, 1)) });
+    assert.ok(path.endsWith("'Заявки'!A:N:append"));
+    assert.equal(url.searchParams.get('valueInputOption'), 'RAW');
+    assert.equal(init.method, 'POST');
+    rows.push(JSON.parse(init.body).values[0]);
+    if (loseAppendReply) throw new Error('Connection ended after commit');
+    return Response.json({ updates: { updatedRows: 1 } });
+  }
+  return { rows, fetcher, get requests() { return requests; } };
+}
+
+test('membership validates the full form, accepts no recommender and records its own consent version', () => {
+  const p = membershipPayload();
+  const lead = validate(p);
+  assert.equal(lead.consent_version, MEMBERSHIP_CONSENT_VERSION);
+  assert.equal(lead.fields.email, 'qa@example.org');
+  assert.equal(lead.fields.referred_by, '');
+  assert.ok(!Object.hasOwn(lead.fields, 'problem'));
+  for (const name of ['name', 'last_name', 'birth_year', 'education', 'role', 'bio', 'expectations', 'contribution', 'contact', 'consent']) {
+    assert.throws(() => validate({ ...p, fields: { ...p.fields, [name]: '' } }), undefined, name);
+  }
+  p.fields.birth_year = '9999';
+  assert.throws(() => validate(p), /год рождения/);
+  assert.throws(() => validate({ ...p, kind: 'contact' }), /Обнови страницу/);
+});
+
+test('membership refuses to collect data until Sheets is configured and contact stays available', async () => {
+  const { env, db } = setup();
+  const config = await handle(new Request('https://internal/config'), env, () => {});
+  assert.deepEqual(await config.json(), {
+    ready: true,
+    membershipReady: false,
+    turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+    contactEmail: env.CONTACT_EMAIL
+  });
+  const response = await handle(request(membershipPayload()), env, assert.fail, assert.fail);
+  assert.equal(response.status, 503);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM leads').get().n, 0);
+  assert.equal((await handle(request(payload('contact')), env, async () => {}, verify({ action: 'contact' }))).status, 200);
+});
+
+test('membership writes the complete row as raw data, then sends a separate email, at most once per receipt', async () => {
+  const { env, db } = setup();
+  const sheets = mockSheets(env);
+  const p = membershipPayload();
+  let sent = 0;
+  const send = async message => {
+    assert.equal(sheets.rows.length, 1);
+    sent++;
+    assert.match(message.subject, /Заявка на вступление/);
+    assert.match(message.text, /Фамилия: Анкетов/);
+    assert.match(message.text, /Краткое био: =1\+1/);
+    assert.equal(message.replyTo, 'qa@example.org');
+  };
+  assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
+  assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
+  assert.equal(sent, 1);
+  assert.equal(sheets.requests, 3);
+  assert.equal(sheets.rows[0].length, membershipHeaders.length);
+  assert.equal(sheets.rows[0][0], p.request_id);
+  assert.ok(typeof sheets.rows[0][1] === 'number');
+  assert.deepEqual(sheets.rows[0].slice(2), [
+    'Тест', 'Анкетов', 1988, 'Инженерное', 'Руководитель проекта', '=1+1',
+    'Обмен опытом', 'Разбор операций', '', 'qa@example.org', true, MEMBERSHIP_CONSENT_VERSION
+  ]);
+  const saved = db.prepare('SELECT * FROM leads').get();
+  assert.ok(saved.membership_sheet_saved_at);
+  assert.equal(saved.consent_version, MEMBERSHIP_CONSENT_VERSION);
+  assert.equal(saved.notification_status, 'sent');
+});
+
+test('membership retries a lost Sheets reply and failed email without a second Sheet row', async () => {
+  const { env } = setup();
+  const sheets = mockSheets(env, { loseAppendReply: true });
+  const p = membershipPayload();
+  let emails = 0;
+  const send = async () => { if (++emails === 1) throw Error('simulated mail error'); };
+  assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 502);
+  assert.equal(emails, 0);
+  assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 502);
+  assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
+  assert.equal(emails, 2);
+  assert.equal(sheets.rows.length, 1);
+  assert.equal(sheets.requests, 5);
 });

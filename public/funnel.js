@@ -68,6 +68,7 @@
 
   forms.forEach(form => {
     const kind = form.dataset.leadForm;
+    const schema = form.dataset.formSchema;
     const notice = form.querySelector('[data-form-status]');
     const button = form.querySelector('[type=submit]');
     const controls = form.querySelector('fieldset');
@@ -84,6 +85,7 @@
     });
     configuration.then(async config => {
       if (!config.ready) throw new Error('Форма временно недоступна. Напиши нам напрямую или выбери время знакомства.');
+      if (schema === 'membership-v1' && !config.membershipReady) throw new Error('Анкета временно недоступна. Свяжись с нами через форму обратной связи.');
       turnstile = await loadTurnstile();
       const widgetOptions = {
         sitekey: config.turnstileSiteKey,
@@ -123,16 +125,18 @@
       notice.textContent = 'Отправляем…';
       const fields = Object.fromEntries(new FormData(form));
       fields.consent = fields.consent === 'on';
+      delete fields['cf-turnstile-response'];
       const payload = { kind, fields, attribution: properties(), page_url: safeURL(location.href), request_id: requestId, turnstile_token: token };
+      if (schema) payload.form_schema = schema;
       try {
-        const response = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(25000) });
+        const response = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(schema ? 45000 : 25000) });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.message || 'Не получилось отправить. Попробуй ещё раз или напиши нам напрямую.');
         track(kind === 'application' ? 'application_submit' : 'contact_form_submit');
         form.hidden = true;
         const success = document.querySelector('[data-form-success]');
         success.hidden = false;
-        success.querySelector('[data-receipt]').textContent = 'Номер обращения: ' + result.receipt;
+        success.querySelector('[data-receipt]').textContent = (schema ? 'Номер заявки ' : 'Номер обращения: ') + result.receipt;
         success.focus();
         requestId = crypto.randomUUID();
       } catch (error) {

@@ -41,14 +41,14 @@ for path in sorted(ROOT.rglob('*')):
 status, _, body, _ = fetch('/definitely-missing-growth-qa/')
 assert status == 404 and b'noindex' in body, ('missing route', status)
 results.append({'route': '/definitely-missing-growth-qa/', 'status': status})
-for route in ['/apply', '/program', '/contact']:
+for route in ['/apply', '/program', '/contact', '/format', '/residents']:
     status, final_url, _, _ = fetch(route)
     assert status == 200 and final_url.endswith(route + '/'), (route, status, final_url)
     results.append({'route': route, 'final_url': final_url, 'status': status})
 status, _, body, _ = fetch('/api/config')
 config = json.loads(body)
-assert status == 200 and config['ready'] is True and config['contactEmail'] == 'call@shpinat.club', config
-results.append({'route': '/api/config', 'status': status, 'ready': config['ready']})
+assert status == 200 and config['ready'] is True and config['membershipReady'] is True and config['contactEmail'] == 'call@shpinat.club', config
+results.append({'route': '/api/config', 'status': status, 'ready': config['ready'], 'membershipReady': config['membershipReady']})
 receipt = {'origin': 'https://shpinat.club', 'checks': results}
 if args.output:
     Path(args.output).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
