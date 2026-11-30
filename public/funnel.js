@@ -85,7 +85,7 @@
     });
     configuration.then(async config => {
       if (!config.ready) throw new Error('Форма временно недоступна. Напиши нам напрямую по электронной почте.');
-      if (schema === 'membership-v1' && !config.membershipReady) throw new Error('Анкета временно недоступна. Свяжись с нами через форму обратной связи.');
+      if (schema && !config.membershipReady) throw new Error('Анкета временно недоступна. Свяжись с нами через форму обратной связи.');
       turnstile = await loadTurnstile();
       const widgetOptions = {
         sitekey: config.turnstileSiteKey,

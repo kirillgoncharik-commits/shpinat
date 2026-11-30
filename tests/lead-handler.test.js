@@ -241,7 +241,7 @@ test('membership retries a lost Sheets reply and failed email without a second S
 });
 
 test('the 29 November membership schema remains valid and maps its combined contact into the current Sheet columns', async () => {
-  const { env } = setup();
+  const { env, db } = setup();
   const sheets = mockSheets(env);
   const p = membershipPayload();
   p.form_schema = LEGACY_MEMBERSHIP_SCHEMA;
@@ -259,6 +259,12 @@ test('the 29 November membership schema remains valid and maps its combined cont
   };
   const lead = validate(p);
   assert.equal(lead.consent_version, LEGACY_MEMBERSHIP_CONSENT_VERSION);
+  assert.equal((await handle(request(p), env, async () => { throw Error('simulated mail error'); }, sheets.fetcher)).status, 502);
+  const saved = JSON.parse(db.prepare('SELECT data_json FROM leads WHERE id = ?').get(p.request_id).data_json);
+  const { email, contact, ...fields } = saved.fields;
+  saved.fields = { email, contact, ...fields };
+  db.prepare('UPDATE leads SET data_json = ? WHERE id = ?').run(JSON.stringify(saved), p.request_id);
   assert.equal((await handle(request(p), env, async () => {}, sheets.fetcher)).status, 200);
+  assert.equal(sheets.rows.length, 1);
   assert.deepEqual(sheets.rows[0].slice(2, 8), ['Старый', 'Формат', 1985, '', '', '@legacy']);
 });

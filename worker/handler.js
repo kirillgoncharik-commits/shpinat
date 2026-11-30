@@ -130,7 +130,9 @@ export async function handle(request, env, send, fetcher = fetch) {
     const existing = await env.DB.prepare('SELECT * FROM leads WHERE id = ?').bind(lead.id).first();
     if (existing) {
       const previous = JSON.parse(existing.data_json);
-      if (JSON.stringify(previous.fields) !== JSON.stringify(lead.fields) || previous.kind !== lead.kind || previous.form_schema !== lead.form_schema) return failure('Обнови страницу перед новой отправкой.', 409);
+      const sameFields = Object.keys(previous.fields).length === Object.keys(lead.fields).length
+        && Object.entries(lead.fields).every(([key, value]) => previous.fields[key] === value);
+      if (!sameFields || previous.kind !== lead.kind || previous.form_schema !== lead.form_schema) return failure('Обнови страницу перед новой отправкой.', 409);
       if (existing.notification_status === 'sent') return response({ ok: true, receipt: lead.id });
       lead = previous;
     } else {
