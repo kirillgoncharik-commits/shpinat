@@ -4,17 +4,19 @@
 
 ## Подключение таблицы и публикация
 
-1. Включить Google Sheets API в Google Cloud и создать выделенный сервисный аккаунт для заявок. Достаточно доступа редактора к одной закрытой таблице «Шпинат — заявки на вступление». Заголовки листа «Заявки» задаёт `membershipHeaders` в `worker/membership.js`.
-2. Применить миграцию `0003_membership_sheet.sql` к production D1. Указать в Worker ID таблицы `MEMBERSHIP_SPREADSHEET_ID` и установить секрет `GOOGLE_SHEETS_SERVICE_ACCOUNT`. Секрет хранит JSON с `client_email` и `private_key`.
+1. В `kirill-os-cloud` сервисный аккаунт `shpinat-applications` имеет права редактора одной закрытой таблицы. Google Workload Identity Federation принимает сертификат от выделенного центра сертификации при совпадении имени `shpinat-leads` и URI `spiffe://shpinat.club/cloudflare/shpinat-leads`. Только этот субъект пула `shpinat-cloudflare` может получить краткоживущий токен сервисного аккаунта для Google Sheets.
+2. Применить миграцию `0003_membership_sheet.sql` к production D1. В `worker/wrangler.toml` настроены поставщик федерации, адрес аккаунта и привязка сертификата `GOOGLE_WIF_CERTIFICATE`. Указать `MEMBERSHIP_SPREADSHEET_ID` и `GOOGLE_WIF_LEAF_DER` (публичный клиентский сертификат в DER/Base64). Приватный ключ хранит привязка mTLS Cloudflare.
 
    ```sh
    npx wrangler d1 migrations apply DB --remote --config worker/wrangler.toml
    npx wrangler secret put MEMBERSHIP_SPREADSHEET_ID --config worker/wrangler.toml
-   npx wrangler secret put GOOGLE_SHEETS_SERVICE_ACCOUNT --config worker/wrangler.toml < /path/to/service-account.json
+   openssl x509 -in leaf.pem -outform DER | openssl base64 -A | npx wrangler secret put GOOGLE_WIF_LEAF_DER --config worker/wrangler.toml
    ```
 
 3. Из чистого checkout с текущими настройками Cloudflare развернуть Worker через `scripts/deploy_worker.py`. Скрипт сохраняет существующие переменные Worker и ограничивает почтовую доставку подтверждённым получателем. Проверить `/api/config` на `ready: true` и `membershipReady: true`. Затем опубликовать Pages на `shpinat.club` по команде из [growth-funnel.md](growth-funnel.md).
-4. Выполнить `python3 scripts/readback.py`. Отправить тестовую анкету с синтетическими данными через сайт. Сверить номер заявки на экране, строку в таблице и письмо в действующем почтовом ящике. Повторно отправленный запрос с тем же номером должен ссылаться на ту же строку. Отдельным тестом проверить форму вопроса.
+4. Выполнить `python3 scripts/readback.py`. Отправить тестовую анкету с синтетическими данными через сайт. Сверить номер заявки на экране, строку в таблице и письмо в действующем почтовом ящике. Повторная отправка с тем же номером должна ссылаться на ту же строку. После проверки удалить только тестовую запись из таблицы, D1 и почты.
+
+Клиентский сертификат истекает 30 ноября 2027 года. Для ротации добавить новый доверенный CA поставщику, загрузить новый клиентский сертификат в Cloudflare и развернуть Worker с новым ID привязки и соответствующим `GOOGLE_WIF_LEAF_DER` в одной версии. Проверить новую версию перед отзывом старого сертификата и удалением прежнего CA. Не хранить локальные копии приватных ключей после загрузки.
 
 Worker использует Google Sheets с `valueInputOption=RAW`. Оставлять номер заявки в колонке A и сохранять порядок заголовков. Он связывает запись с её письмом и записью D1. При выполнении запроса на удаление или по истечении срока из политики конфиденциальности удалять заявку из таблицы, D1 и почты.
 

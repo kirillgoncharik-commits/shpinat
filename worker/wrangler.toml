@@ -9,12 +9,18 @@ preview_urls = false
 CONTACT_EMAIL = "call@shpinat.club"
 EMAIL_FROM = "call@shpinat.club"
 TURNSTILE_SITE_KEY = "0x4AAAAAAFvXjD52uXrw891q"
+GOOGLE_WIF_AUDIENCE = "//iam.googleapis.com/projects/743954773511/locations/global/workloadIdentityPools/shpinat-cloudflare/providers/cloudflare-mtls"
+GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL = "shpinat-applications@kirill-os-cloud.iam.gserviceaccount.com"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "shpinat-leads"
 database_id = "b12b00b1-3739-4dcb-9ce9-5d95d1442502"
 migrations_dir = "../migrations"
+
+[[mtls_certificates]]
+binding = "GOOGLE_WIF_CERTIFICATE"
+certificate_id = "a24c9791-5488-4364-8f8d-ac1eedf14867"
 
 # Restrict the recipient further in the deployed binding; the recipient itself
 # is private runtime configuration (LEAD_NOTIFICATION_EMAIL).

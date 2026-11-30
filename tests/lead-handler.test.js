@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { handle, validate, cleanURL } from '../worker/handler.js';
@@ -131,24 +130,33 @@ function membershipPayload() {
   };
 }
 
-const testAccount = {
-  client_email: 'test@fixture.iam.gserviceaccount.com',
-  private_key: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
-};
-
 function mockSheets(env, { loseAppendReply = false } = {}) {
-  env.GOOGLE_SHEETS_SERVICE_ACCOUNT = JSON.stringify(testAccount);
+  env.GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL = 'test@fixture.iam.gserviceaccount.com';
+  env.GOOGLE_WIF_AUDIENCE = '//iam.googleapis.com/projects/1234/locations/global/workloadIdentityPools/test-pool/providers/test-provider';
+  env.GOOGLE_WIF_LEAF_DER = 'a'.repeat(128);
   env.MEMBERSHIP_SPREADSHEET_ID = 'test_sheet_1234567890123456';
   const rows = [];
   let requests = 0;
+  env.GOOGLE_WIF_CERTIFICATE = { async fetch(input, init) {
+    requests++;
+    assert.equal(input, 'https://sts.mtls.googleapis.com/v1/token');
+    assert.equal(init.method, 'POST');
+    const exchange = JSON.parse(init.body);
+    assert.equal(exchange.audience, env.GOOGLE_WIF_AUDIENCE);
+    assert.equal(exchange.subject_token_type, 'urn:ietf:params:oauth:token-type:mtls');
+    assert.deepEqual(JSON.parse(exchange.subject_token), [env.GOOGLE_WIF_LEAF_DER]);
+    return Response.json({ access_token: 'test-federated-token' });
+  } };
   async function fetcher(input, init) {
     const url = new URL(input);
     if (url.hostname === 'challenges.cloudflare.com') return verify()();
     requests++;
-    if (url.hostname === 'oauth2.googleapis.com') {
+    if (url.hostname === 'iamcredentials.googleapis.com') {
       assert.equal(init.method, 'POST');
-      assert.match(init.body.get('assertion'), /^[\w-]+\.[\w-]+\.[\w-]+$/);
-      return Response.json({ access_token: 'test-google-token' });
+      assert.ok(url.pathname.endsWith('/' + env.GOOGLE_SHEETS_SERVICE_ACCOUNT_EMAIL + ':generateAccessToken'));
+      assert.equal(init.headers.Authorization, 'Bearer test-federated-token');
+      assert.deepEqual(JSON.parse(init.body), { scope: ['https://www.googleapis.com/auth/spreadsheets'], lifetime: '900s' });
+      return Response.json({ accessToken: 'test-google-token' });
     }
     assert.equal(url.hostname, 'sheets.googleapis.com');
     assert.equal(init.headers.Authorization, 'Bearer test-google-token');
@@ -210,7 +218,7 @@ test('membership writes the complete row as raw data, then sends a separate emai
   assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
   assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
   assert.equal(sent, 1);
-  assert.equal(sheets.requests, 3);
+  assert.equal(sheets.requests, 4);
   assert.equal(sheets.rows[0].length, membershipHeaders.length);
   assert.equal(sheets.rows[0][0], p.request_id);
   assert.ok(typeof sheets.rows[0][1] === 'number');
@@ -237,7 +245,7 @@ test('membership retries a lost Sheets reply and failed email without a second S
   assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
   assert.equal(emails, 2);
   assert.equal(sheets.rows.length, 1);
-  assert.equal(sheets.requests, 5);
+  assert.equal(sheets.requests, 7);
 });
 
 test('the 29 November membership schema remains valid and maps its combined contact into the current Sheet columns', async () => {

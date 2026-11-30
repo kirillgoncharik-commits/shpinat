@@ -146,8 +146,9 @@ export async function handle(request, env, send, fetcher = fetch) {
       try {
         await saveMembership(lead, env, fetcher);
         await env.DB.prepare('UPDATE leads SET membership_sheet_saved_at = ? WHERE id = ?').bind(new Date().toISOString(), lead.id).run();
-      } catch {
-        console.error('membership_sheet_write_failed', lead.id);
+      } catch (error) {
+        const safeStatus = /^Google (STS|IAM Credentials|Sheets lookup|Sheets append) HTTP \d{3}$/.test(error?.message) ? error.message : 'delivery error';
+        console.error('membership_sheet_write_failed', lead.id, safeStatus);
         await env.DB.prepare("UPDATE leads SET notification_status = 'failed' WHERE id = ?").bind(lead.id).run();
         return failure('Не удалось сохранить заявку. Попробуй отправить её ещё раз.', 502);
       }
