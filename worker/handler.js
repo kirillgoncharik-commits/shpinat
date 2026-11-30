@@ -1,4 +1,4 @@
-import { MEMBERSHIP_CONSENT_VERSION, MEMBERSHIP_SCHEMA, membershipFields, validateMembership } from './membership.js';
+import { consentVersionForSchema, fieldsForSchema, membershipSchema, validateMembership } from './membership.js';
 import { saveMembership, sheetsConfigured } from './sheets.js';
 
 const HOSTS = new Set(['shpinat.club', 'www.shpinat.club']);
@@ -7,11 +7,6 @@ const topics = ['participation', 'format', 'partnership', 'other'];
 const emailPattern = /^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/;
 const campaignPattern = /^[a-zA-Z0-9_.~ -]{1,120}$/;
 const leadFieldLimits = { name: 100, email: 254, contact: 160, location: 160, occupation: 500, stage: 30, problem: 1800, result: 1800, tried: 1800, commitment: 20, heard_from: 300, topic: 30, message: 2500 };
-const membershipFieldLimits = {
-  email: 254,
-  contact: 160,
-  ...Object.fromEntries(Object.entries(membershipFields).map(([name, { max }]) => [name, max]))
-};
 export const CONSENT_VERSION = '2026-11-01';
 const response = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const failure = (message, status = 400) => response({ ok: false, message }, status);
@@ -30,13 +25,16 @@ export function cleanURL(value, own = false) {
 }
 export function validate(payload) {
   if (!['application', 'contact'].includes(payload?.kind)) throw new Error('Неизвестный тип формы.');
-  const membership = payload.kind === 'application' && payload.form_schema === MEMBERSHIP_SCHEMA;
+  const membership = payload.kind === 'application' && membershipSchema(payload.form_schema);
   if (payload.form_schema && !membership) throw new Error('Обнови страницу формы и попробуй ещё раз.');
   const input = payload.fields || {};
   if (input.website) throw new Error('Не удалось проверить форму.');
   if (input.consent !== true) throw new Error('Нужно согласие на обработку данных.');
   const fields = {};
-  for (const [key, max] of Object.entries(membership ? membershipFieldLimits : leadFieldLimits)) {
+  const fieldLimits = membership
+    ? Object.fromEntries(Object.entries(fieldsForSchema(payload.form_schema)).map(([name, { max }]) => [name, max]))
+    : leadFieldLimits;
+  for (const [key, max] of Object.entries(fieldLimits)) {
     if (typeof input[key] === 'string' && input[key].length > max) throw new Error('Одно из полей слишком длинное. Сократи ответ.');
     fields[key] = text(input[key], max);
   }
@@ -44,7 +42,7 @@ export function validate(payload) {
   if (/[\r\n]/.test(fields.email)) throw new Error('Проверь email.');
   if (!fields.email && !fields.contact) throw new Error('Укажи email или другой контакт.');
   if (payload.kind === 'application') {
-    if (membership) validateMembership(fields);
+    if (membership) validateMembership(fields, payload.form_schema);
     else {
       if (!fields.name || !fields.problem) throw new Error('Укажи имя и коротко опиши задачу.');
       if (fields.stage && !stages.includes(fields.stage)) throw new Error('Проверь стадию проекта.');
@@ -68,17 +66,17 @@ export function validate(payload) {
   return {
     id: payload.request_id,
     kind: payload.kind,
-    ...(membership ? { form_schema: MEMBERSHIP_SCHEMA } : {}),
+    ...(membership ? { form_schema: payload.form_schema } : {}),
     fields,
     attribution,
     page_url: page,
-    consent_version: membership ? MEMBERSHIP_CONSENT_VERSION : CONSENT_VERSION
+    consent_version: membership ? consentVersionForSchema(payload.form_schema) : CONSENT_VERSION
   };
 }
 export function notification(lead) {
-  const membership = lead.form_schema === MEMBERSHIP_SCHEMA;
+  const membership = membershipSchema(lead.form_schema);
   const labels = membership
-    ? { ...Object.fromEntries(Object.entries(membershipFields).map(([name, { label }]) => [name, label])), email: 'Email', contact: 'Другой контакт' }
+    ? Object.fromEntries(Object.entries(fieldsForSchema(lead.form_schema)).map(([name, { label }]) => [name, label]))
     : { name: 'Имя', email: 'Email', contact: 'Другой контакт', location: 'Город / страна / часовой пояс', occupation: 'Занятие', stage: 'Стадия', problem: 'Главная задача', result: 'Результат за 8 недель', tried: 'Что уже пробовал', commitment: 'Готовность участвовать', heard_from: 'Откуда узнал', topic: 'Тема', message: 'Сообщение' };
   const values = {
     stage: { idea: 'Идея', starting: 'Начинаю проект', project: 'Работающий проект', business: 'Действующий бизнес' },
@@ -111,7 +109,7 @@ export async function handle(request, env, send, fetcher = fetch) {
   if (Number(request.headers.get('Content-Length')) > 18000) return failure('Слишком большой запрос.', 413);
   let payload, lead;
   try { const body = await request.text(); if (body.length > 18000) return failure('Слишком большой запрос.', 413); payload = JSON.parse(body); lead = validate(payload); } catch (error) { return failure(error instanceof SyntaxError ? 'Не удалось прочитать форму.' : error.message); }
-  const membership = lead.form_schema === MEMBERSHIP_SCHEMA;
+  const membership = membershipSchema(lead.form_schema);
   if (membership && !membershipReady) return failure('Анкета временно недоступна. Свяжись с нами через форму обратной связи.', 503);
   const token = payload.turnstile_token;
   if (typeof token !== 'string' || !token.length || token.length > 2048) return failure('Пройди проверку защиты от спама.', 403);
@@ -132,12 +130,12 @@ export async function handle(request, env, send, fetcher = fetch) {
     const existing = await env.DB.prepare('SELECT * FROM leads WHERE id = ?').bind(lead.id).first();
     if (existing) {
       const previous = JSON.parse(existing.data_json);
-      if (previous.fields.email !== lead.fields.email || previous.fields.contact !== lead.fields.contact || previous.kind !== lead.kind || previous.form_schema !== lead.form_schema) return failure('Обнови страницу перед новой отправкой.', 409);
+      if (JSON.stringify(previous.fields) !== JSON.stringify(lead.fields) || previous.kind !== lead.kind || previous.form_schema !== lead.form_schema) return failure('Обнови страницу перед новой отправкой.', 409);
       if (existing.notification_status === 'sent') return response({ ok: true, receipt: lead.id });
       lead = previous;
     } else {
       lead.created_at = new Date().toISOString();
-      const inserted = await env.DB.prepare('INSERT INTO leads (id,created_at,kind,name,email,contact,topic,source,landing,page,cta_location,data_json,consent_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING id').bind(lead.id, lead.created_at, lead.kind, lead.fields.name, lead.fields.email, lead.fields.contact, lead.fields.topic || '', lead.attribution.utm_source || lead.attribution.referrer || 'direct', lead.attribution.landing_page, lead.page_url, lead.attribution.cta_location, JSON.stringify(lead), lead.consent_version).first();
+      const inserted = await env.DB.prepare('INSERT INTO leads (id,created_at,kind,name,email,contact,topic,source,landing,page,cta_location,data_json,consent_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING id').bind(lead.id, lead.created_at, lead.kind, lead.fields.name || '', lead.fields.email || '', lead.fields.contact || lead.fields.telegram || '', lead.fields.topic || '', lead.attribution.utm_source || lead.attribution.referrer || 'direct', lead.attribution.landing_page, lead.page_url, lead.attribution.cta_location, JSON.stringify(lead), lead.consent_version).first();
       if (!inserted) return failure('Обращение обрабатывается. Подожди минуту и попробуй ещё раз.', 409);
     }
     const claim = await env.DB.prepare("UPDATE leads SET notification_status = 'sending', notification_attempted_at = ? WHERE id = ? AND (notification_status IN ('pending','failed') OR (notification_status = 'sending' AND notification_attempted_at < ?)) RETURNING id").bind(new Date().toISOString(), lead.id, new Date(Date.now() - 120000).toISOString()).first();

@@ -62,7 +62,7 @@
     document.head.appendChild(script);
   }));
   configuration = fetch('/api/config', { cache: 'no-store' }).then(async response => {
-    if (!response.ok) throw new Error('Форма временно недоступна. Напиши нам напрямую или выбери время знакомства.');
+    if (!response.ok) throw new Error('Форма временно недоступна. Напиши нам напрямую по электронной почте.');
     return response.json();
   });
 
@@ -84,7 +84,7 @@
       }
     });
     configuration.then(async config => {
-      if (!config.ready) throw new Error('Форма временно недоступна. Напиши нам напрямую или выбери время знакомства.');
+      if (!config.ready) throw new Error('Форма временно недоступна. Напиши нам напрямую по электронной почте.');
       if (schema === 'membership-v1' && !config.membershipReady) throw new Error('Анкета временно недоступна. Свяжись с нами через форму обратной связи.');
       turnstile = await loadTurnstile();
       const widgetOptions = {

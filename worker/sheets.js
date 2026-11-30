@@ -1,4 +1,4 @@
-import { MEMBERSHIP_TAB, membershipRow } from './membership.js';
+import { MEMBERSHIP_TAB, membershipHeaders, membershipRow } from './membership.js';
 
 const tokenURL = 'https://oauth2.googleapis.com/token';
 const spreadsheetScope = 'https://www.googleapis.com/auth/spreadsheets';
@@ -69,7 +69,8 @@ export async function saveMembership(lead, env, fetcher = fetch) {
   const { values = [] } = await existing.json();
   if (values.some(row => row[0] === lead.id)) return;
 
-  const saved = await fetcher(valuesURL + range('A:N') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {
+  const lastColumn = String.fromCharCode(64 + membershipHeaders.length);
+  const saved = await fetcher(valuesURL + range('A:' + lastColumn) + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({ majorDimension: 'ROWS', values: [membershipRow(lead)] }),

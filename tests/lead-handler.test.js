@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { handle, validate, cleanURL } from '../worker/handler.js';
-import { MEMBERSHIP_SCHEMA, MEMBERSHIP_CONSENT_VERSION, membershipHeaders } from '../worker/membership.js';
+import { LEGACY_MEMBERSHIP_CONSENT_VERSION, LEGACY_MEMBERSHIP_SCHEMA, MEMBERSHIP_SCHEMA, MEMBERSHIP_CONSENT_VERSION, membershipHeaders } from '../worker/membership.js';
 function setup() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../migrations/0001_leads.sql', import.meta.url), 'utf8'));
@@ -118,12 +118,14 @@ function membershipPayload() {
       name: 'Тест',
       last_name: 'Анкетов',
       birth_year: '1988',
+      location: 'Подгорица, Черногория',
+      email: 'qa@example.org',
+      telegram: '@test',
       education: 'Инженерное',
       role: 'Руководитель проекта',
       bio: '=1+1',
       expectations: 'Обмен опытом',
       contribution: 'Разбор операций',
-      contact: 'qa@example.org',
       consent: true
     }
   };
@@ -152,7 +154,7 @@ function mockSheets(env, { loseAppendReply = false } = {}) {
     assert.equal(init.headers.Authorization, 'Bearer test-google-token');
     const path = decodeURIComponent(url.pathname);
     if (path.endsWith("'Заявки'!A2:A")) return Response.json({ values: rows.map(row => row.slice(0, 1)) });
-    assert.ok(path.endsWith("'Заявки'!A:N:append"));
+    assert.ok(path.endsWith("'Заявки'!A:P:append"));
     assert.equal(url.searchParams.get('valueInputOption'), 'RAW');
     assert.equal(init.method, 'POST');
     rows.push(JSON.parse(init.body).values[0]);
@@ -169,7 +171,7 @@ test('membership validates the full form, accepts no recommender and records its
   assert.equal(lead.fields.email, 'qa@example.org');
   assert.equal(lead.fields.referred_by, '');
   assert.ok(!Object.hasOwn(lead.fields, 'problem'));
-  for (const name of ['name', 'last_name', 'birth_year', 'education', 'role', 'bio', 'expectations', 'contribution', 'contact', 'consent']) {
+  for (const name of ['name', 'last_name', 'birth_year', 'location', 'email', 'telegram', 'education', 'role', 'bio', 'expectations', 'contribution', 'consent']) {
     assert.throws(() => validate({ ...p, fields: { ...p.fields, [name]: '' } }), undefined, name);
   }
   p.fields.birth_year = '9999';
@@ -202,7 +204,7 @@ test('membership writes the complete row as raw data, then sends a separate emai
     sent++;
     assert.match(message.subject, /Заявка на вступление/);
     assert.match(message.text, /Фамилия: Анкетов/);
-    assert.match(message.text, /Краткое био: =1\+1/);
+    assert.match(message.text, /Краткая биография: =1\+1/);
     assert.equal(message.replyTo, 'qa@example.org');
   };
   assert.equal((await handle(request(p), env, send, sheets.fetcher)).status, 200);
@@ -213,8 +215,9 @@ test('membership writes the complete row as raw data, then sends a separate emai
   assert.equal(sheets.rows[0][0], p.request_id);
   assert.ok(typeof sheets.rows[0][1] === 'number');
   assert.deepEqual(sheets.rows[0].slice(2), [
-    'Тест', 'Анкетов', 1988, 'Инженерное', 'Руководитель проекта', '=1+1',
-    'Обмен опытом', 'Разбор операций', '', 'qa@example.org', true, MEMBERSHIP_CONSENT_VERSION
+    'Тест', 'Анкетов', 1988, 'Подгорица, Черногория', 'qa@example.org', '@test',
+    'Инженерное', 'Руководитель проекта', '=1+1', 'Обмен опытом', 'Разбор операций', '',
+    true, MEMBERSHIP_CONSENT_VERSION
   ]);
   const saved = db.prepare('SELECT * FROM leads').get();
   assert.ok(saved.membership_sheet_saved_at);
@@ -235,4 +238,27 @@ test('membership retries a lost Sheets reply and failed email without a second S
   assert.equal(emails, 2);
   assert.equal(sheets.rows.length, 1);
   assert.equal(sheets.requests, 5);
+});
+
+test('the 29 November membership schema remains valid and maps its combined contact into the current Sheet columns', async () => {
+  const { env } = setup();
+  const sheets = mockSheets(env);
+  const p = membershipPayload();
+  p.form_schema = LEGACY_MEMBERSHIP_SCHEMA;
+  p.fields = {
+    name: 'Старый',
+    last_name: 'Формат',
+    birth_year: '1985',
+    education: 'Высшее',
+    role: 'Автор',
+    bio: 'Краткая биография',
+    expectations: 'Общение',
+    contribution: 'Опыт',
+    contact: '@legacy',
+    consent: true
+  };
+  const lead = validate(p);
+  assert.equal(lead.consent_version, LEGACY_MEMBERSHIP_CONSENT_VERSION);
+  assert.equal((await handle(request(p), env, async () => {}, sheets.fetcher)).status, 200);
+  assert.deepEqual(sheets.rows[0].slice(2, 8), ['Старый', 'Формат', 1985, '', '', '@legacy']);
 });
